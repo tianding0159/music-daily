@@ -415,6 +415,7 @@ def main() -> None:
     ap.add_argument("--render-only", action="store_true", help="只从全部现存快照离线重建 site/，不选曲、不写 data/、不通知")
     ap.add_argument("--push", action="store_true", help="本地顺带发微信（CI 用 notify_after_deploy）")
     ap.add_argument("--url", default="")
+    ap.add_argument("--report-exhausted", action="store_true", help="候选用完时以状态码 3 退出，供日报工作流识别")
     args = ap.parse_args()
 
     if args.render_only:
@@ -443,6 +444,9 @@ def main() -> None:
         picks = selector.select_daily(pool, history, args.date, n=args.n,
                                       discoveries=discoveries, history_tracks=_historical_tracks())
         if not picks:
+            if args.report_exhausted:
+                print("从未推荐的作品已耗尽：本次跳过，不回填旧歌。")
+                raise SystemExit(3)  # daily.yml: 正常停刊，不部署、不通知
             raise SystemExit("❌ 从未推荐的作品已耗尽：停止生成，不回填旧歌；请补充新曲库。")
         if len(picks) < args.n:
             print(f"⚠️ 本期仅有 {len(picks)} 首符合条件的新作品，按实际数量发布，不凑旧歌。")

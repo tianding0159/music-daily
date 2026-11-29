@@ -36,9 +36,19 @@ jobs:
           python-version: "3.12"
 
       - name: 构建日报（选曲 / 写 issue 快照 / 从快照重建 site；此处不推送微信）
-        run: python3 scripts/build_daily.py --theme grid
+        id: build
+        run: |
+          status=0
+          python3 scripts/build_daily.py --theme grid --report-exhausted || status=$?
+          if [ "$status" -eq 3 ]; then
+            echo "exhausted=true" >> "$GITHUB_OUTPUT"
+            echo "从未推荐的曲目已用完，本次不发布，也不推送告警。"
+          else
+            exit "$status"
+          fi
 
       - name: 回写状态到 repo（history / issue 快照 / latest / iTunes 缓存 / site）
+        if: steps.build.outputs.exhausted != 'true'
         # 检查先于任何状态提交，重复作品不能进入部署链。
         run: |
           git config user.name "music-daily-bot"
@@ -69,18 +79,22 @@ jobs:
       # 每日自动跑的这条链路此前【一道守卫都没有】，直接打包就部署 ——
       # 自动化路径没保护比手动路径没保护更贵（没人在旁边看着）。
       - name: 检查 site/ 有内容
+        if: steps.build.outputs.exhausted != 'true'
         run: ./tools/check_site_assets.sh
 
       - name: 打包 site/ 为 Pages 制品
+        if: steps.build.outputs.exhausted != 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
       - name: 部署到 GitHub Pages
+        if: steps.build.outputs.exhausted != 'true'
         id: deploy
         uses: actions/deploy-pages@v4
 
       - name: 部署后校验 + 微信通知（页面 200 才发；部署失败则本步失败、不发"已更新"）
+        if: steps.build.outputs.exhausted != 'true'
         env:
           WECHAT_PUSH_KEY: ${{ secrets.WECHAT_PUSH_KEY }}
           WECHAT_PUSH_PROVIDER: ${{ vars.WECHAT_PUSH_PROVIDER }}
@@ -91,14 +105,14 @@ jobs:
       # 跨 run 根本不存在；而 notify 的跳过条件已经改成认这个标记，
       # 标记永不存在 = 四个 cron 槽全推 = 一天四条微信。
       #
-      # if: always() —— notify 步失败（HTTP 校验没过）时本步也要跑：那种情况下
+      # 除曲库耗尽跳过外，即使 notify 步失败（HTTP 校验没过）时本步也要跑：那种情况下
       # 标记不会被写入，这里 git diff 为空、自然跳过提交，不会误标成已推送。
       #
       # 复刻回写步骤那套 5 次 rebase 重试：手动 dispatch 与定时槽可能前后脚跑。
       # 这里 rebase 是安全的 —— 只碰 latest.json 一个标记字段，不是 data of record，
       # 与 merge/import-bios 回写的性质不同（那两条见审计 C4 的警告）。
       - name: 提交 notified 标记（防当天重复推送）
-        if: always()
+        if: always() && steps.build.outputs.exhausted != 'true'
         run: |
           set -eo pipefail
           git config user.name "music-daily-bot"
